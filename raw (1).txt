@@ -1,0 +1,282 @@
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local HttpService = game:GetService("HttpService")
+local UserInputService = game:GetService("UserInputService")
+
+local player = Players.LocalPlayer
+local playerGui = player:WaitForChild("PlayerGui")
+
+-- 核心远程引用
+local serverBrowserEvent = ReplicatedStorage:WaitForChild("ServerBrowserEvent")
+local serverBrowserFunc = ReplicatedStorage:WaitForChild("ServerBrowserFunc")
+
+-- 常量
+local UI_WIDTH = 420
+local UI_HEIGHT = 560
+local REFRESH_COOLDOWN = 3
+
+-- 剪贴板
+local function safeSetClipboard(text)
+    pcall(function()
+        if setclipboard then setclipboard(text)
+        elseif syn and syn.set_clipboard then syn.set_clipboard(text)
+        end
+    end)
+end
+
+-- ============================================
+-- UI 创建
+-- ============================================
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = "ServerTrackerUltimate"
+ScreenGui.ResetOnSpawn = false
+ScreenGui.Parent = playerGui
+
+local MainFrame = Instance.new("Frame")
+MainFrame.Size = UDim2.new(0, UI_WIDTH, 0, UI_HEIGHT)
+MainFrame.Position = UDim2.new(0.5, -UI_WIDTH/2, 0.5, -UI_HEIGHT/2)
+MainFrame.BackgroundColor3 = Color3.fromRGB(22, 22, 26)
+MainFrame.BorderSizePixel = 0
+MainFrame.Active = true
+MainFrame.Draggable = true
+MainFrame.Parent = ScreenGui
+Instance.new("UICorner", MainFrame).CornerRadius = UDim.new(0, 8)
+
+-- 标题栏
+local TitleBar = Instance.new("Frame")
+TitleBar.Size = UDim2.new(1, 0, 0, 36)
+TitleBar.BackgroundColor3 = Color3.fromRGB(38, 38, 44)
+TitleBar.BorderSizePixel = 0
+TitleBar.Parent = MainFrame
+
+local TitleLabel = Instance.new("TextLabel")
+TitleLabel.Size = UDim2.new(1, -50, 1, 0)
+TitleLabel.Position = UDim2.new(0, 14, 0, 0)
+TitleLabel.BackgroundTransparency = 1
+TitleLabel.Text = "G﹠B服务器查询"
+TitleLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+TitleLabel.Font = Enum.Font.SourceSansBold
+TitleLabel.TextSize = 15
+TitleLabel.TextXAlignment = Enum.TextXAlignment.Left
+TitleLabel.Parent = TitleBar
+
+local CloseButton = Instance.new("TextButton")
+CloseButton.Size = UDim2.new(0, 36, 0, 36)
+CloseButton.Position = UDim2.new(1, -36, 0, 0)
+CloseButton.BackgroundColor3 = Color3.fromRGB(230, 50, 50)
+CloseButton.BorderSizePixel = 0
+CloseButton.Text = "X"
+CloseButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+CloseButton.Font = Enum.Font.SourceSansBold
+CloseButton.TextSize = 16
+CloseButton.Parent = TitleBar
+CloseButton.MouseButton1Click:Connect(function() ScreenGui:Destroy() end)
+
+-- 输入框
+local InputFrame = Instance.new("Frame")
+InputFrame.Size = UDim2.new(1, -24, 0, 38)
+InputFrame.Position = UDim2.new(0, 12, 0, 48)
+InputFrame.BackgroundTransparency = 1
+InputFrame.Parent = MainFrame
+
+local InputBox = Instance.new("TextBox")
+InputBox.Size = UDim2.new(1, 0, 0, 38)
+InputBox.BackgroundColor3 = Color3.fromRGB(48, 48, 54)
+InputBox.BorderSizePixel = 0
+InputBox.PlaceholderText = "输入用户名或 UserId，按回车搜索"
+InputBox.TextColor3 = Color3.fromRGB(255, 255, 255)
+InputBox.Font = Enum.Font.SourceSans
+InputBox.TextSize = 14
+InputBox.ClearTextOnFocus = false
+InputBox.Parent = InputFrame
+Instance.new("UICorner", InputBox).CornerRadius = UDim.new(0, 6)
+
+-- 目标信息
+local TargetInfo = Instance.new("TextLabel")
+TargetInfo.Size = UDim2.new(1, -24, 0, 18)
+TargetInfo.Position = UDim2.new(0, 12, 0, 92)
+TargetInfo.BackgroundTransparency = 1
+TargetInfo.Text = ""
+TargetInfo.TextColor3 = Color3.fromRGB(255, 200, 100)
+TargetInfo.Font = Enum.Font.SourceSans
+TargetInfo.TextSize = 12
+TargetInfo.TextXAlignment = Enum.TextXAlignment.Left
+TargetInfo.Visible = false
+TargetInfo.Parent = MainFrame
+
+-- 按钮区域
+local ButtonFrame = Instance.new("Frame")
+ButtonFrame.Size = UDim2.new(1, -24, 0, 34)
+ButtonFrame.Position = UDim2.new(0, 12, 0, 116)
+ButtonFrame.BackgroundTransparency = 1
+ButtonFrame.Parent = MainFrame
+
+local function createButton(parent, text, bgColor, callback)
+    local btn = Instance.new("TextButton")
+    btn.Size = UDim2.new(0.25, -5, 1, 0)
+    btn.BackgroundColor3 = bgColor
+    btn.BorderSizePixel = 0
+    btn.Text = text
+    btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+    btn.Font = Enum.Font.SourceSansBold
+    btn.TextSize = 12
+    btn.Parent = parent
+    Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 5)
+    if callback then btn.MouseButton1Click:Connect(callback) end
+    return btn
+end
+
+local ButtonLayout = Instance.new("UIListLayout")
+ButtonLayout.FillDirection = Enum.FillDirection.Horizontal
+ButtonLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+ButtonLayout.VerticalAlignment = Enum.VerticalAlignment.Center
+ButtonLayout.Padding = UDim.new(0, 6)
+ButtonLayout.Parent = ButtonFrame
+
+local RefreshBtn = createButton(ButtonFrame, "刷新", Color3.fromRGB(0, 120, 220))
+local ShowAllBtn = createButton(ButtonFrame, "全部", Color3.fromRGB(100, 100, 110))
+local CopyBtn = createButton(ButtonFrame, "复制名称", Color3.fromRGB(200, 160, 0))
+local JoinBtn = createButton(ButtonFrame, "加入", Color3.fromRGB(50, 180, 50))
+
+-- 状态栏
+local StatusLabel = Instance.new("TextLabel")
+StatusLabel.Size = UDim2.new(1, -24, 0, 18)
+StatusLabel.Position = UDim2.new(0, 12, 0, 158)
+StatusLabel.BackgroundTransparency = 1
+StatusLabel.Text = "状态：就绪"
+StatusLabel.TextColor3 = Color3.fromRGB(170, 170, 180)
+StatusLabel.Font = Enum.Font.SourceSans
+StatusLabel.TextSize = 12
+StatusLabel.TextXAlignment = Enum.TextXAlignment.Left
+StatusLabel.Parent = MainFrame
+
+-- 提示
+local HintLabel = Instance.new("TextLabel")
+HintLabel.Size = UDim2.new(1, -24, 0, 32)
+HintLabel.Position = UDim2.new(0, 12, 0, 178)
+HintLabel.BackgroundColor3 = Color3.fromRGB(50, 25, 30)
+HintLabel.BorderSizePixel = 0
+HintLabel.Text = "基于游戏内部机制，支持公开服和贵宾服\n请在设置中关闭“允许加入请求”"
+HintLabel.TextColor3 = Color3.fromRGB(255, 170, 100)
+HintLabel.Font = Enum.Font.SourceSans
+HintLabel.TextSize = 11
+HintLabel.TextWrapped = true
+HintLabel.RichText = true
+HintLabel.Parent = MainFrame
+
+-- 服务器列表
+local ListFrame = Instance.new("ScrollingFrame")
+ListFrame.Size = UDim2.new(1, -24, 1, -234)
+ListFrame.Position = UDim2.new(0, 12, 0, 214)
+ListFrame.BackgroundColor3 = Color3.fromRGB(38, 38, 44)
+ListFrame.BorderSizePixel = 0
+ListFrame.ScrollBarThickness = 6
+ListFrame.CanvasSize = UDim2.new(0, 0, 0, 0)
+ListFrame.AutomaticCanvasSize = Enum.AutomaticSize.Y
+ListFrame.Parent = MainFrame
+
+local ListLayout = Instance.new("UIListLayout")
+ListLayout.Padding = UDim.new(0, 4)
+ListLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+ListLayout.SortOrder = Enum.SortOrder.LayoutOrder
+ListLayout.Parent = ListFrame
+
+-- ============================================
+-- 数据
+-- ============================================
+local latestServers = {}
+local displayedServers = {}
+local selectedServerJobId = nil
+local selectedServerData = nil
+local currentTargetUserId = nil
+local isSearchMode = false
+local lastRefreshTime = 0
+
+-- 工具函数
+local function updateStatus(msg) StatusLabel.Text = "状态：" .. msg end
+local function getPlatformIcon(platform)
+    if platform == "Mobile" then return "📱"
+    elseif platform == "Console" then return "🎮"
+    else return "💻"
+    end
+end
+local function getPlatformColor(platform)
+    if platform == "Mobile" then return Color3.fromRGB(120, 200, 120)
+    elseif platform == "Console" then return Color3.fromRGB(200, 200, 100)
+    else return Color3.fromRGB(100, 170, 255)
+    end
+end
+local function usernameToUserId(name)
+    local ok, id = pcall(function() return Players:GetUserIdFromNameAsync(name) end)
+    if ok and id and id > 0 then return id end
+    local ok2, res = pcall(function() return game:HttpGet("https://users.roblox.com/v1/users/search?keyword=" .. name) end)
+    if ok2 and res then
+        local data = HttpService:JSONDecode(res)
+        if data and data.data and #data.data > 0 then
+            for _, u in ipairs(data.data) do
+                if string.lower(u.name) == string.lower(name) then return u.id end
+            end
+            return data.data[1].id
+        end
+    end
+    return nil
+end
+
+-- ============================================
+-- 服务器列表事件监听
+-- ============================================
+serverBrowserEvent.OnClientEvent:Connect(function(action, data)
+    if action == "ReturnListing" and data then
+        latestServers = data
+        updateStatus("列表已更新 (" .. #data .. "个服务器)")
+        if isSearchMode and currentTargetUserId then
+            performSearch(currentTargetUserId)
+        else
+            displayedServers = data
+            renderList(data, nil)
+        end
+    end
+end)
+
+-- ============================================
+-- 搜索
+-- ============================================
+function performSearch(userId)
+    if not latestServers or #latestServers == 0 then updateStatus("无数据，请先刷新"); return end
+    isSearchMode = true
+    currentTargetUserId = userId
+    local results = {}
+    for _, server in ipairs(latestServers) do
+        if server.PlayerListing then
+            for _, id in ipairs(server.PlayerListing) do
+                if tonumber(id) == userId then table.insert(results, server); break end
+            end
+        end
+    end
+    displayedServers = results
+    updateStatus(#results > 0 and ("找到 " .. #results .. " 个服务器") or "未找到目标")
+    renderList(results, userId)
+end
+
+function showAllServers()
+    isSearchMode = false
+    currentTargetUserId = nil
+    selectedServerJobId = nil
+    selectedServerData = nil
+    TargetInfo.Visible = false
+    InputBox.Text = ""
+    if latestServers and #latestServers > 0 then
+        displayedServers = latestServers
+        renderList(latestServers, nil)
+        updateStatus("显示全部 " .. #latestServers .. " 个服务器")
+    else
+        updateStatus("暂无数据")
+    end
+end
+
+-- ============================================
+-- 刷新（使用正确的 RemoteEvent:FireServer）
+-- ============================================
+function forceRefresh()
+    local now = tick()
+   
